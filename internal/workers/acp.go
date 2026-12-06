@@ -364,7 +364,7 @@ type terminalState struct {
 	buf      strings.Builder
 	done     chan struct{}
 	waitErr  error
-	exitCode *int
+	exitCode *int64
 	logger   *data.ProjectLogger
 	agent    string
 }
@@ -395,7 +395,7 @@ func (t *terminalState) recordExit(waitErr error) {
 
 	t.waitErr = waitErr
 	if t.cmd != nil && t.cmd.ProcessState != nil {
-		exitCode := t.cmd.ProcessState.ExitCode()
+		exitCode := int64(t.cmd.ProcessState.ExitCode())
 		t.exitCode = &exitCode
 	}
 	if t.logger != nil {
@@ -411,7 +411,7 @@ func (t *terminalState) recordExit(waitErr error) {
 	close(t.done)
 }
 
-func (t *terminalState) exitResult() (*int, error) {
+func (t *terminalState) exitResult() (*int64, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.exitCode, t.waitErr
@@ -625,7 +625,7 @@ func (c *localClient) CreateTerminal(ctx context.Context, params acp.CreateTermi
 	go func() {
 		state.recordExit(terminalCmd.Wait())
 	}()
-	return acp.CreateTerminalResponse{TerminalId: termID}, nil
+	return acp.CreateTerminalResponse{TerminalId: acp.TerminalId(termID)}, nil
 }
 
 func (c *localClient) KillTerminal(ctx context.Context, params acp.KillTerminalRequest) (acp.KillTerminalResponse, error) {
@@ -637,7 +637,7 @@ func (c *localClient) KillTerminal(ctx context.Context, params acp.KillTerminalR
 		return acp.KillTerminalResponse{}, c.failWrap("access denied", err)
 	}
 	c.terminalsMu.Lock()
-	state, exists := c.terminals[params.TerminalId]
+	state, exists := c.terminals[string(params.TerminalId)]
 	c.terminalsMu.Unlock()
 	if !exists {
 		return acp.KillTerminalResponse{}, c.fail("invalid terminal ID")
@@ -646,7 +646,7 @@ func (c *localClient) KillTerminal(ctx context.Context, params acp.KillTerminalR
 		_ = state.cmd.Process.Kill()
 	}
 	c.terminalsMu.Lock()
-	delete(c.terminals, params.TerminalId)
+	delete(c.terminals, string(params.TerminalId))
 	c.terminalsMu.Unlock()
 	return acp.KillTerminalResponse{}, nil
 }
@@ -660,7 +660,7 @@ func (c *localClient) TerminalOutput(ctx context.Context, params acp.TerminalOut
 		return acp.TerminalOutputResponse{}, c.failWrap("access denied", err)
 	}
 	c.terminalsMu.Lock()
-	state, exists := c.terminals[params.TerminalId]
+	state, exists := c.terminals[string(params.TerminalId)]
 	c.terminalsMu.Unlock()
 	if !exists {
 		return acp.TerminalOutputResponse{}, c.fail("invalid terminal ID")
@@ -678,9 +678,9 @@ func (c *localClient) ReleaseTerminal(ctx context.Context, params acp.ReleaseTer
 		return acp.ReleaseTerminalResponse{}, c.failWrap("access denied", err)
 	}
 	c.terminalsMu.Lock()
-	_, exists := c.terminals[params.TerminalId]
+	_, exists := c.terminals[string(params.TerminalId)]
 	if exists {
-		delete(c.terminals, params.TerminalId)
+		delete(c.terminals, string(params.TerminalId))
 	}
 	c.terminalsMu.Unlock()
 	if !exists {
@@ -698,7 +698,7 @@ func (c *localClient) WaitForTerminalExit(ctx context.Context, params acp.WaitFo
 		return acp.WaitForTerminalExitResponse{}, c.failWrap("access denied", err)
 	}
 	c.terminalsMu.Lock()
-	state, exists := c.terminals[params.TerminalId]
+	state, exists := c.terminals[string(params.TerminalId)]
 	c.terminalsMu.Unlock()
 	if !exists {
 		return acp.WaitForTerminalExitResponse{}, c.fail("invalid terminal ID")
@@ -717,6 +717,16 @@ func (c *localClient) WaitForTerminalExit(ctx context.Context, params acp.WaitFo
 		}
 	}
 	return acp.WaitForTerminalExitResponse{}, nil
+}
+
+// Kennel runs agents unattended and does not advertise the elicitation
+// capability, so there is no user to answer one.
+func (c *localClient) CreateElicitation(ctx context.Context, params acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+	return acp.CreateElicitationResponse{}, acp.NewMethodNotFound(acp.ClientMethodElicitationCreate)
+}
+
+func (c *localClient) CompleteElicitation(ctx context.Context, params acp.CompleteElicitationNotification) error {
+	return nil
 }
 
 func (c *localClient) checkPathPermissions(resolvedPath string) error {
